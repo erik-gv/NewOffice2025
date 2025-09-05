@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Guadalajara Office Rents </title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <!-- Load mock data -->
+  <script src="./data.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; padding: 16px; background:#0b0b0c; color:#e9e9ea; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    .card { background:#121214; border:1px solid #262629; border-radius: 16px; padding: 14px; box-shadow: 0 1px 0 #1c1c20; }
+    #map { height: 86vh; min-height: 520px; }
+    .hint { color:#a0a0aa; font-size: 12px; margin-top: 8px; }
+    .legend { display:flex; gap:10px; align-items:center; margin:10px 0 0; }
+    .chip { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#cfcfd6; border:1px solid #2b2b31; border-radius: 999px; padding:4px 8px; }
+    .dot { width:10px; height:10px; border-radius:50%; background:#1f77b4; display:inline-block; }
+  </style>
+</head>
+<body>
+  <h1>Guadalajara Office Rents </h1>
+  <div class="card" id="map"></div>
+  <div class="legend"></div>
+  <div class="hint">Bubble size = area (m²). Fill = rent price. Outline = effective cost (rent + AC + renovation). Basemap: OpenStreetMap.</div>
+
+  <script>
+    // ---------- Utilities ----------
+    function computeSizeRef(values, targetMaxPx = 50) {
+      const maxVal = Math.max(...values, 1);
+      return (2 * maxVal) / (targetMaxPx ** 2); // sizemode='area'
+    }
+    function formatMXN(n) {
+      return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(n);
+    }
+    const uniq = arr => [...new Set(arr)];
+    const safe = (v, d='—') => (v === undefined || v === null || v === '' ? d : v);
+
+    // ---------- Data (from data.js) ----------
+    const rows = Array.isArray(window.OFFICES) ? window.OFFICES : [];
+    const rents = rows.map(r => r.rent || 0);
+    const totals = rows.map(r => r.total_monthly_mxn || 0);
+    // Shared color scale for both fill and outline
+    const SCALE_MIN = 100000;
+    const SCALE_MAX = 250000;
+    const totDen = Math.max(SCALE_MAX - SCALE_MIN, 1);
+    const edgeColors = totals.map(v => {
+      const t = Math.max(0, Math.min(1, (v - SCALE_MIN) / totDen));
+      const hue = (1 - t) * 120; // green (low) -> red (high)
+      return 'hsl(' + hue + ',85%,45%)';
+    });
+
+    const areas = rows.map(r => r.area_m2 || 0);
+    // Map areas -> pixel diameters with adjustable range & gamma to accentuate differences
+    const DIAM_MIN = 20;   // px
+    const DIAM_MAX = 40;   // px
+    const GAMMA    = 1;  // >1 exaggerates big areas a bit
+    const aMin = Math.min(...areas);
+    const aMax = Math.max(...areas);
+    const denom = Math.max(aMax - aMin, 1);
+    const sizePx = areas.map(a => {
+      const t = Math.max(0, (a - aMin) / denom);     // normalize 0..1
+      const s = Math.pow(t, GAMMA);                  // gamma curve
+      return DIAM_MIN + s * (DIAM_MAX - DIAM_MIN);   // px diameter
+    });
+
+    // No grouping by status; single trace for all offices
+
+    // Outline trace: slightly larger bubbles colored by total monthly
+    const traceOutline = {
+      type: 'scattermapbox',
+      mode: 'markers',
+      name: 'Outline',
+      hoverinfo: 'skip',
+      showlegend: false,
+      marker: {
+        symbol: 'circle',
+        sizemode: 'diameter',
+        sizeref: 1,
+        sizemin: 6,
+        size: sizePx.map(s => s + 6),
+        color: edgeColors,
+        line: { width: 0 },
+        opacity: 1
+      },
+      lat: rows.map(r => r.lat),
+      lon: rows.map(r => r.lon),
+      text: rows.map(r => r.name)
+    };
+
+    const traceAll = {
+      type: 'scattermapbox',
+      mode: 'markers',
+      name: 'Offices',
+      marker: {
+        symbol: 'circle',
+        sizemode: 'diameter',
+        sizeref: 1,
+        sizemin: 6,
+        size: sizePx,
+        color: rows.map(r => r.rent),
+        colorscale: [
+          [0, 'green'],
+          [0.5, 'yellow'],
+          [1, 'red']
+        ],
+        cauto: false,
+        cmin: SCALE_MIN,
+        cmax: SCALE_MAX,
+        colorbar: {
+          title: 'Cost (MXN)\n',
+          titleside: 'top',
+          tickformat: ',.0f'
+        },
+        line: { width: 0 },
+        opacity: 0.95
+      },
+      lat: rows.map(r => r.lat),
+      lon: rows.map(r => r.lon),
+      text: rows.map(r => r.name),
+      // customdata: [zone, rent_fmt, area_m2, price_per_m2, parking, estado_raw, link, status, terrace_m2, megacable, totalplay, ac_monthly_fmt, renovation_prorated_monthly_fmt, total_monthly_fmt]
+      customdata: rows.map(r => [
+        safe(r.zone),
+        formatMXN(r.rent),
+        safe(r.area_m2),
+        safe(r.price_per_m2),
+        safe(r.parking),
+        safe(r.estado_raw),
+        safe(r.link),
+        safe(r.status),
+        safe(r.terrace_m2),
+        r.megacable === true ? 'Yes' : (r.megacable === false ? 'No' : '—'),
+        r.totalplay === true ? 'Yes' : (r.totalplay === false ? 'No' : '—'),
+        formatMXN((r.ac_monthly_mxn || 0)),
+        formatMXN((r.renovation_prorated_monthly_mxn || 0)),
+        formatMXN((r.total_monthly_mxn || 0))
+      ]),
+      hovertemplate:
+        '<b>%{text}</b><br>' +
+        'Rent: %{customdata[1]}<br>' +
+        'Office Area (m²): %{customdata[2]}<br>' +
+        'Terrace (m²): %{customdata[8]}<br>' +
+        'Price/m²: %{customdata[3]}<br>' +
+        'Parking: %{customdata[4]}<br>' +
+        'Megacable: %{customdata[9]}<br>' +
+        'Totalplay: %{customdata[10]}<br>' +
+        'Status: %{customdata[7]}<br>' +
+        'Condition: %{customdata[5]}<br>' +
+        'AC: %{customdata[11]}<br>' +
+        'Renovation (prorated): %{customdata[12]}<br>' +
+        'Total: %{customdata[13]}<extra></extra>'
+    };
+
+    // ---------- Layout using Mapbox tiles (no token needed) ----------
+    const layout = {
+      paper_bgcolor: '#121214',
+      plot_bgcolor: '#121214',
+      font: { color: '#e9e9ea' },
+      margin: { t: 24, r: 16, b: 16, l: 16 },
+      legend: { bgcolor: 'rgba(0,0,0,0)', borderwidth: 0, orientation: 'h', x: 0, y: 1.02 },
+      mapbox: {
+        style: 'open-street-map',            // free OSM tiles; no token required
+        center: { lon: -103.385, lat: 20.695 },// Guadalajara center
+        zoom: 12.3
+      }
+    };
+
+    // ---------- Compose & render ----------
+    (async () => {
+      const traces = [traceOutline, traceAll];
+      Plotly.newPlot('map', traces, layout, { displaylogo: false, responsive: true }).then((gd) => {
+        // Open Maps link on point click (if present)
+        gd.on('plotly_click', (data) => {
+          try {
+            const pt = data && data.points && data.points[0];
+            const url = pt && pt.customdata && pt.customdata[6];
+            if (url && /^https?:\/\//i.test(url)) window.open(url, '_blank');
+          } catch (_) {}
+        });
+      });
+    })();
+
+    // ---------- Build legend chips (zones + status) ----------
+    (function buildLegend(){
+      const container = document.querySelector('.legend');
+      container.innerHTML = '';
+      // Legend is handled by the colorbar now
+    })();
+  </script>
+</body>
+</html>
